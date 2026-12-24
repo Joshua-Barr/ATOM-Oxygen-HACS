@@ -1,0 +1,38 @@
+name: Release
+
+# Run by hand: Actions → Release → Run workflow. Publishes the version in manifest.json,
+# after the same checks as every push.
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "What changed, in plain words (users see this with the update)"
+        required: true
+
+permissions: {}
+
+jobs:
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/validate.yml
+
+  release:
+    needs: checks
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          version=$(jq -er .version custom_components/atom_irrigation/manifest.json)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "::error::v$version is already released. Raise version in manifest.json first."
+            exit 1
+          fi
+          gh release create "v$version" --target "$GITHUB_SHA" --title "v$version" --notes "$NOTES"

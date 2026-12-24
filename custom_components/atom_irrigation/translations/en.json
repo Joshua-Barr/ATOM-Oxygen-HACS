@@ -1,0 +1,150 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Connect to an ATOM controller",
+        "description": "Enter the controller's IP address or hostname (e.g. `atom-1a2b3c.local`). It is shown on the controller's Network screen.",
+        "data": { "host": "Host", "port": "Port" }
+      },
+      "zeroconf_confirm": {
+        "title": "ATOM controller found",
+        "description": "Set up {name} at {host}?"
+      },
+      "auth": {
+        "title": "Sign in to {name}",
+        "description": "Enter the device password you set during setup.\n\nNo password yet? Open the setup window on the controller (Settings → Reprovision) and enter the 6-digit pairing PIN shown on its screen instead.",
+        "data": { "password": "Device password", "pin": "Pairing PIN" }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "The controller at {host} rejected the stored token (password reset or factory reset). Enter the device password or a fresh pairing PIN.",
+        "data": { "password": "Device password", "pin": "Pairing PIN" }
+      },
+      "reconfigure": {
+        "title": "Change controller address",
+        "data": { "host": "Host", "port": "Port" }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the controller. Check the address and that it is on the same network.",
+      "not_atom": "That device did not answer like an ATOM controller.",
+      "unsupported_api": "This controller's firmware API version isn't supported by this integration version. Update the integration (or the firmware).",
+      "need_credentials": "Enter either the device password or the pairing PIN.",
+      "invalid_auth": "Wrong password.",
+      "invalid_pin": "Wrong or expired PIN. The PIN only works while the controller's setup window is open.",
+      "no_password_set": "This controller has no password yet — use the pairing PIN instead.",
+      "rate_limited": "Too many attempts. Wait 30 seconds and try again.",
+      "unknown": "Unexpected error."
+    },
+    "abort": {
+      "already_configured": "This controller is already set up.",
+      "not_atom": "Discovered device is not an ATOM controller.",
+      "reauth_successful": "Signed in again.",
+      "reconfigure_successful": "Address updated.",
+      "wrong_device": "That address belongs to a different ATOM controller."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connected": { "name": "Live connection" },
+      "master_valve": { "name": "Master valve" },
+      "rain_delay": { "name": "Rain delay" },
+      "zone_fault": { "name": "Zone fault" },
+      "sensor_hold_latched": { "name": "Sensor hold latched" },
+      "overcurrent": { "name": "Overcurrent" },
+      "valve_wiring_fault": { "name": "Valve wiring fault" },
+      "clock_not_set": { "name": "Clock not set" },
+      "external_control_active": { "name": "External control active" },
+      "input_alarm": { "name": "Input {input} alarm" },
+      "input_contact": { "name": "Input {input} contact" }
+    },
+    "button": {
+      "stop_all": { "name": "Stop all" },
+      "clear_faults": { "name": "Clear faults" },
+      "ack_alarms": { "name": "Acknowledge alarms" },
+      "refresh_weather": { "name": "Refresh weather" }
+    },
+    "number": {
+      "manual_run_duration": { "name": "Manual run duration" },
+      "rain_delay_hours": { "name": "Rain delay" },
+      "accessory_duty": { "name": "Accessory {channel} duty" }
+    },
+    "sensor": {
+      "flow": { "name": "Input {input} flow" },
+      "soil_moisture": { "name": "Input {input} soil moisture" },
+      "rain": { "name": "Input {input} rain" },
+      "pressure": { "name": "Input {input} pressure" },
+      "voltage": { "name": "Input {input} voltage" },
+      "temperature": { "name": "Input {input} temperature" },
+      "humidity": { "name": "Input {input} humidity" },
+      "pulse": { "name": "Input {input} pulse" },
+      "active_zone": { "name": "Active zone" },
+      "program": {
+        "name": "Program",
+        "state": { "idle": "Idle", "running": "Running", "soaking": "Soaking" }
+      },
+      "rain_delay_until": { "name": "Rain delay until" },
+      "last_skip": { "name": "Last skipped run" },
+      "last_event": { "name": "Last event" },
+      "sensor_hold": { "name": "Sensor hold" },
+      "rail_current": { "name": "Valve rail current" },
+      "rail_voltage": { "name": "Valve rail voltage" },
+      "booted_at": { "name": "Last boot" },
+      "free_heap": { "name": "Free memory" }
+    },
+    "switch": {
+      "external_control": { "name": "External control" },
+      "schedule_group": { "name": "Schedule group" },
+      "accessory_channel": { "name": "Output {channel}" }
+    }
+  },
+  "exceptions": {
+    "unknown_device": { "message": "That device is not a loaded ATOM controller." },
+    "bad_duration": { "message": "Duration must be between 1 second and {max} minutes." },
+    "zone_not_running": { "message": "The zone isn't running, so there is nothing to extend." },
+    "zone_program_controlled": { "message": "This zone is running as part of a program; stop the program or wait for it to finish." },
+    "remote_no_volume": { "message": "Volume runs aren't supported on remote zones." },
+    "remote_no_extend": { "message": "Extending isn't supported on remote zones." }
+  },
+  "services": {
+    "run_zone": {
+      "name": "Run zone",
+      "description": "Water a zone for a duration or (local zones with a flow meter) until a volume has been delivered.",
+      "fields": {
+        "duration": { "name": "Duration", "description": "How long to run. Defaults to the device's Manual run duration." },
+        "volume_litres": { "name": "Volume", "description": "Stop after this many litres (needs a flow meter). Capped by the zone's max-run safety limit." }
+      }
+    },
+    "extend_zone": {
+      "name": "Extend zone",
+      "description": "Add time to a running manual zone run.",
+      "fields": {
+        "minutes": { "name": "Minutes", "description": "Minutes to add." }
+      }
+    },
+    "run_program": {
+      "name": "Run program",
+      "description": "Run zones one after another on the controller (it owns the timing, so it keeps going if Home Assistant restarts).",
+      "fields": {
+        "device_id": { "name": "Controller", "description": "The ATOM controller." },
+        "steps": { "name": "Steps", "description": "List of steps, run in order. Each step has a zone number and a number of minutes." }
+      }
+    },
+    "stop_program": {
+      "name": "Stop program",
+      "description": "Stop the running program.",
+      "fields": {
+        "device_id": { "name": "Controller", "description": "The ATOM controller." }
+      }
+    },
+    "set_rain_delay": {
+      "name": "Set rain delay",
+      "description": "Suspend scheduled watering for a number of hours (0 cancels, max 168).",
+      "fields": {
+        "device_id": { "name": "Controller", "description": "The ATOM controller." },
+        "hours": { "name": "Hours", "description": "Hours to delay." }
+      }
+    }
+  }
+}

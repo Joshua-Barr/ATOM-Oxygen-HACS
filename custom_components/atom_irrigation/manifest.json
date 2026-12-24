@@ -1,0 +1,22 @@
+{
+  "domain": "atom_irrigation",
+  "name": "ATOM Irrigation",
+  "categories": ["garden_plants"],
+  "codeowners": ["@Joshua-Barr"],
+  "config_flow": true,
+  "connectivity": ["network"],
+  "dependencies": [],
+  "documentation": "https://github.com/Joshua-Barr/ATOM-Oxygen-HACS",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/Joshua-Barr/ATOM-Oxygen-HACS/issues",
+  "loggers": ["custom_components.atom_irrigation"],
+  "requirements": [],
+  "version": "0.1.0",
+  "zeroconf": [
+    {
+      "type": "_http._tcp.local.",
+      "properties": { "model": "atom*" }
+    }
+  ]
+}

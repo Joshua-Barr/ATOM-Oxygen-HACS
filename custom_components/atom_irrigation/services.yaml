@@ -1,0 +1,72 @@
+run_zone:
+  target:
+    entity:
+      integration: atom_irrigation
+      domain: valve
+  fields:
+    duration:
+      example: "00:10:00"
+      selector:
+        duration:
+    volume_litres:
+      example: 200
+      selector:
+        number:
+          min: 1
+          max: 10000
+          unit_of_measurement: L
+          mode: box
+
+extend_zone:
+  target:
+    entity:
+      integration: atom_irrigation
+      domain: valve
+  fields:
+    minutes:
+      required: true
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 360
+          unit_of_measurement: min
+          mode: box
+
+run_program:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: atom_irrigation
+    steps:
+      required: true
+      example: '[{"zone": 1, "minutes": 10}, {"zone": 2, "minutes": 8}]'
+      selector:
+        object:
+
+stop_program:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: atom_irrigation
+
+set_rain_delay:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: atom_irrigation
+    hours:
+      required: true
+      default: 24
+      selector:
+        number:
+          min: 0
+          max: 168
+          unit_of_measurement: h
+          mode: box
