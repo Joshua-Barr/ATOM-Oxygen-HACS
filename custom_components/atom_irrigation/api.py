@@ -3,7 +3,7 @@
 Deliberately free of Home Assistant imports so it can be unit-tested (and reused)
 on its own — see tests/test_api.py, which drives it against a fake device.
 
-Contract (production_firmware/main/connectivity/web_server.c):
+Contract with the controller:
   * REST on http://<host>:80/api/*, auth via ``X-API-Token: <64-hex>``.
   * ``GET /api/version`` is unauthenticated — used to identify the device.
   * Token is obtained once with ``POST /api/auth/login {"password"}`` or
@@ -19,7 +19,7 @@ Socket budget — read before adding requests
 -------------------------------------------
 Each httpd server on the device has ``max_open_sockets = 4`` with ``lru_purge_enable``:
 a 5th connection makes the server close its least-recently-used socket. ESP-IDF only
-refreshes a socket's LRU stamp when it *receives* data (httpd_sess.c), never when the
+refreshes a socket's LRU stamp when it *receives* data (ESP-IDF's httpd_sess.c), never when the
 server pushes, so a listen-only WebSocket is always the first one evicted. Hence:
   * REST calls are serialised (one at a time) and sent with ``Connection: close`` so
     no idle keep-alive socket sits on one of the four slots between polls.

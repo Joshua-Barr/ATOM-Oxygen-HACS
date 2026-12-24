@@ -108,5 +108,5 @@ class AtomDutyNumber(AtomEntity, NumberEntity):
         return acc[self._ch] if self._ch < len(acc) else None
 
     async def async_set_native_value(self, value: float) -> None:
-        # output_set_dc() broadcasts accessory_state back, which updates us.
+        # The device broadcasts accessory_state back, which updates us.
         await self.coordinator.async_send(WS_SET_DC_PWM, channel=self._ch, duty=int(value))

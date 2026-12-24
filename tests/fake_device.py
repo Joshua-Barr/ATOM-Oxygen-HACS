@@ -1,11 +1,11 @@
 """Fake ATOM controller: a small simulator of the firmware's local API.
 
-Payload shapes follow production_firmware/main/connectivity/web_server.c (handlers
-named in comments). It covers what the integration uses, not the whole API.
+Payload shapes follow the controller firmware (its handler names are in the
+comments). It covers what the integration uses, not the whole API.
 Deliberately faithful quirks:
   * /ws sends auth_required on connect, rejects commands until authed, and answers
     every valid auth frame with auth_ok + full_state (even when already authed).
-  * Remote-zone auto-stops are NOT broadcast (remote_zone_tick doesn't), and
+  * Remote-zone auto-stops are NOT broadcast, and
     set_group_enabled is not broadcast either.
   * Unknown WS actions (e.g. "ping") are silently ignored.
   * Login is rate-limited to one attempt per 2 s.
@@ -253,7 +253,7 @@ class FakeDevice:
                     await self._set_zone(ch, False)  # web_server_sync_zone_states
             for i, stop in list(self.remote_active.items()):
                 if stop and now >= stop:
-                    del self.remote_active[i]  # remote_zone_tick: NO broadcast (firmware gap)
+                    del self.remote_active[i]  # NO broadcast (firmware gap)
             vals = self._sensor_values()
             await self.broadcast({
                 "type": "sensor_data",

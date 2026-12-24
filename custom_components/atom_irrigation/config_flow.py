@@ -106,7 +106,7 @@ class AtomConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_zeroconf(
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
-        # mDNS (net_discovery.c) advertises _http._tcp :80 with TXT id/model/fw.
+        # The controller advertises _http._tcp :80 with TXT id/model/fw.
         self._host = discovery_info.host
         self._port = discovery_info.port or DEFAULT_PORT
         if await self._probe():

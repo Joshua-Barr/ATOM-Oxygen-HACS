@@ -43,8 +43,8 @@ from .const import (
 from .coordinator import AtomCoordinator, AtomData
 from .entity import AtomConfigEntry, AtomEntity
 
-# sensor_type_t → (translation key, device class, HA unit, precision).
-# The analog rain type is a live 0–50 mm reading off the pin voltage (sensors.c), so it
+# sensor type → (translation key, device class, HA unit, precision).
+# The analog rain type is a live 0–50 mm reading off the pin voltage, so it
 # stays MEASUREMENT like the rest; accumulated rain needs a pulse (tipping-bucket) input.
 INPUT_TYPES: dict[int, tuple[str, SensorDeviceClass | None, str | None, int]] = {
     SENSOR_TYPE_FLOW: (

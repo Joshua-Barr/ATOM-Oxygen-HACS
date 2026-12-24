@@ -1,6 +1,6 @@
 """Constants for the ATOM Irrigation integration.
 
-Every wire-level name in here mirrors production_firmware/main/connectivity/web_server.c.
+Every wire-level name in here mirrors the controller firmware.
 If the firmware renames a field or action, this file is the one place to follow it.
 """
 
@@ -35,15 +35,15 @@ SCAN_INTERVAL: Final = timedelta(seconds=30)
 # Full re-pull of full_state over the socket, for state the device never pushes.
 SNAPSHOT_INTERVAL: Final = timedelta(minutes=5)
 
-# Hardware shape (config.h). The device reports what it has; these are upper bounds.
+# Hardware shape. The device reports what it has; these are upper bounds.
 NUM_ZONES: Final = 12
 NUM_SENSORS: Final = 4
 NUM_GROUPS: Final = 4
 
-# Firmware caps a single manual/program step at 6 h (api_sequence_run_handler).
+# Firmware caps a single manual/program step at 6 h.
 MAX_RUN_SEC: Final = 6 * 3600
 
-# sensor_types[] values (config.h sensor_type_t)
+# sensor_types[] values
 SENSOR_TYPE_FLOW: Final = 0
 SENSOR_TYPE_SOIL: Final = 1
 SENSOR_TYPE_RAIN: Final = 2

@@ -226,7 +226,7 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
     def _snapshot_due(self) -> bool:
         """Whether to re-pull full_state over the socket.
 
-        The firmware pushes nothing for remote-zone auto-stops (remote_zone_tick,
+        The firmware pushes nothing for remote-zone auto-stops (run time up,
         sensor guard, MQTT stops) or for schedule-group/label changes made by other
         clients, and no REST route reports either. Re-pull when a remote zone is
         past its deadline, and every SNAPSHOT_INTERVAL regardless.
