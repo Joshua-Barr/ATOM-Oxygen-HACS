@@ -5,13 +5,13 @@ A local-push Home Assistant integration for ATOM Oxygen irrigation controllers. 
 <!-- ha-marketplace:exclude-start -->
 ## Install
 
-[![Open your Home Assistant instance and add this repository.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Joshua-Barr&repository=ATOM-Oxygen-HACS&category=integration)
+[![Open your Home Assistant instance and add this repository.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Joshua-Barr&repository=ATOM-Oxygen-Home-Assistant&category=integration)
 
 The button works with the Marketplace and with HACS. To add it by hand instead:
 
-**Home Assistant 2026.11 or newer:** go to *Settings → Marketplace*, select **Add from link** in the upper-right corner, and enter `https://github.com/Joshua-Barr/ATOM-Oxygen-HACS`. Then open **ATOM Irrigation** in the list and install it. Home Assistant asks you to connect a GitHub account to add a repository this way.
+**Home Assistant 2026.11 or newer:** go to *Settings → Marketplace*, select **Add from link** in the upper-right corner, and enter `https://github.com/Joshua-Barr/ATOM-Oxygen-Home-Assistant`. Then open **ATOM Irrigation** in the list and install it. Home Assistant asks you to connect a GitHub account to add a repository this way.
 
-**Home Assistant 2025.1 to 2026.10, with HACS:** HACS → ⋮ → *Custom repositories* → add `https://github.com/Joshua-Barr/ATOM-Oxygen-HACS` as an **Integration** → install **ATOM Irrigation** → restart Home Assistant.
+**Home Assistant 2025.1 to 2026.10, with HACS:** HACS → ⋮ → *Custom repositories* → add `https://github.com/Joshua-Barr/ATOM-Oxygen-Home-Assistant` as an **Integration** → install **ATOM Irrigation** → restart Home Assistant.
 
 **Manual:** copy `custom_components/atom_irrigation/` into your HA `config/custom_components/` and restart.
 
