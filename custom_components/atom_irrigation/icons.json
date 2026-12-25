@@ -1,0 +1,53 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "external_control_active": { "default": "mdi:home-automation" },
+      "input_contact": {
+        "default": "mdi:electric-switch",
+        "state": { "on": "mdi:electric-switch-closed" }
+      },
+      "rain_delay": {
+        "default": "mdi:weather-sunny",
+        "state": { "on": "mdi:weather-rainy" }
+      }
+    },
+    "button": {
+      "ack_alarms": { "default": "mdi:bell-check" },
+      "clear_faults": { "default": "mdi:alert-remove" },
+      "refresh_weather": { "default": "mdi:cloud-refresh" },
+      "stop_all": { "default": "mdi:stop-circle" }
+    },
+    "number": {
+      "accessory_duty": { "default": "mdi:pump" },
+      "manual_run_duration": { "default": "mdi:timer-cog" },
+      "rain_delay_hours": { "default": "mdi:weather-rainy" }
+    },
+    "sensor": {
+      "active_zone": { "default": "mdi:sprinkler-variant" },
+      "free_heap": { "default": "mdi:memory" },
+      "last_event": { "default": "mdi:message-alert" },
+      "last_skip": { "default": "mdi:skip-next-circle" },
+      "program": {
+        "default": "mdi:playlist-check",
+        "state": {
+          "running": "mdi:playlist-play",
+          "soaking": "mdi:timer-sand"
+        }
+      },
+      "pulse": { "default": "mdi:pulse" },
+      "sensor_hold": { "default": "mdi:water-off" }
+    },
+    "switch": {
+      "accessory_channel": { "default": "mdi:electric-switch" },
+      "external_control": { "default": "mdi:home-automation" },
+      "schedule_group": { "default": "mdi:calendar-clock" }
+    }
+  },
+  "services": {
+    "extend_zone": { "service": "mdi:timer-plus" },
+    "run_program": { "service": "mdi:playlist-play" },
+    "run_zone": { "service": "mdi:sprinkler-variant" },
+    "set_rain_delay": { "service": "mdi:weather-rainy" },
+    "stop_program": { "service": "mdi:playlist-remove" }
+  }
+}

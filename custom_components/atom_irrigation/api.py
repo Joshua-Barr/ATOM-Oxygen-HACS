@@ -27,6 +27,14 @@ server pushes, so a listen-only WebSocket is always the first one evicted. Hence
     (the firmware ignores unknown actions) purely to keep its LRU stamp fresh. A
     protocol-level ping doesn't work here: aiohttp skips heartbeats while frames keep
     arriving, and the device pushes every ~2 s.
+
+Firmware installs
+-----------------
+``POST /ota`` takes the raw signed image. The server handles nothing else meanwhile, and the
+device reboots right after answering. For its first ~12 s the new firmware is on trial: any
+crash makes the device fall back to the old version, and heavy requests in that window have
+caused one. ``paused`` therefore refuses every other request from the start of the upload
+until the owner of the client clears it.
 """
 
 from __future__ import annotations
@@ -34,7 +42,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import aiohttp
@@ -42,6 +50,9 @@ import aiohttp
 _LOGGER = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10)
+# ~2 MB written to flash as it arrives, then a signature check before the answer.
+INSTALL_TIMEOUT = aiohttp.ClientTimeout(total=600, sock_connect=10, sock_read=120)
+INSTALL_CHUNK = 4096
 # The device pushes sensor_data every ~2 s, so a silent socket for this long is dead.
 WS_IDLE_TIMEOUT = 20.0
 WS_AUTH_TIMEOUT = 10.0
@@ -93,6 +104,8 @@ class AtomClient:
         self._ws: AtomWebSocket | None = None
         # One REST request in flight at a time (see "Socket budget" above).
         self._rest_lock = asyncio.Lock()
+        # Refuses all other requests while firmware is installed (see "Firmware installs").
+        self.paused = False
 
     # ------------------------------------------------------------------ REST
 
@@ -115,20 +128,29 @@ class AtomClient:
                 raise AtomAuthError("No API token")
             headers["X-API-Token"] = self.token
         async with self._rest_lock:
-            return await self._send(method, path, json_body, headers)
+            if self.paused:  # checked here, so requests that were queued are refused too
+                raise AtomConnectionError("a firmware update is being installed")
+            return await self._send(method, path, headers, json=json_body)
 
     async def _send(
-        self, method: str, path: str, json_body: Any, headers: dict[str, str]
+        self,
+        method: str,
+        path: str,
+        headers: dict[str, str],
+        *,
+        timeout: aiohttp.ClientTimeout = REQUEST_TIMEOUT,
+        **body_args: Any,
     ) -> Any:
         try:
             async with self._session.request(
                 method,
                 f"{self.base_url}{path}",
-                json=json_body,
                 headers=headers,
-                timeout=REQUEST_TIMEOUT,
+                timeout=timeout,
+                **body_args,
             ) as resp:
-                text = await resp.text()
+                # A name cut off in the middle of a character isn't valid UTF-8.
+                text = await resp.text(errors="replace")
                 try:
                     body: Any = json.loads(text) if text else {}
                 except ValueError:
@@ -223,6 +245,56 @@ class AtomClient:
     async def reboot(self) -> None:
         await self.post("/api/system/reboot")
 
+    async def install_firmware(
+        self, image: bytes, on_progress: Callable[[int], None] | None = None
+    ) -> None:
+        """Upload a signed image; the device checks it, then reboots into it.
+
+        Leaves ``paused`` set after a successful upload, because the device must be left
+        alone while it restarts. The caller clears it. On failure it is cleared here.
+
+        Raises AtomApiError if the device refuses the image. If the connection drops once
+        the whole image has been sent, the outcome is unknown rather than failed (the
+        reboot can cut the answer off), so that counts as sent: check the version after.
+        """
+        if not self.token:
+            raise AtomAuthError("No API token")
+        sent = 0
+
+        async def chunks() -> AsyncIterator[bytes]:
+            nonlocal sent
+            for start in range(0, len(image), INSTALL_CHUNK):
+                chunk = image[start : start + INSTALL_CHUNK]
+                yield chunk
+                sent += len(chunk)
+                if on_progress:
+                    on_progress(sent * 100 // len(image))
+
+        self.paused = True
+        try:
+            async with self._rest_lock:
+                await self._send(
+                    "POST",
+                    "/ota",
+                    {
+                        "Connection": "close",
+                        "X-API-Token": self.token,
+                        "Content-Type": "application/octet-stream",
+                        # The device needs the length up front; it can't take chunked bodies.
+                        "Content-Length": str(len(image)),
+                    },
+                    timeout=INSTALL_TIMEOUT,
+                    data=chunks(),
+                )
+        except AtomConnectionError as err:
+            if sent < len(image):
+                self.paused = False
+                raise
+            _LOGGER.debug("No answer after the firmware upload: %s", err)
+        except BaseException:
+            self.paused = False
+            raise
+
     # ------------------------------------------------------------- WebSocket
 
     def websocket(
@@ -243,7 +315,7 @@ class AtomClient:
         """Ask for a fresh ``full_state`` without reconnecting.
 
         The firmware answers every valid auth frame — even on an already-authed
-        socket — with ``auth_ok`` followed by ``full_state`` (handle_ws_command).
+        socket — with ``auth_ok`` followed by ``full_state``.
         Used to heal state the device never pushes: remote-zone auto-stops and
         schedule-group changes made from other clients.
         """

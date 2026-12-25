@@ -69,11 +69,22 @@ def start_container(image: str, config_dir: pathlib.Path, reuse_config: bool) ->
         "    custom_components.atom_irrigation: debug\n",
         encoding="utf-8",
     )
+    # Look for firmware on the simulator instead of on GitHub. Only the address changes,
+    # and that plain http is accepted.
+    source = (COMPONENT / "firmware.py").read_text(encoding="utf-8")
+    feed_url = next(ln.strip() for ln in source.splitlines() if "/firmware.json" in ln and "https://" in ln)
+    patched = config_dir / "firmware_local.py"
+    patched.write_text(
+        source.replace(feed_url, '"http://127.0.0.1:8080/firmware.json"')
+        .replace('startswith("https://")', 'startswith("http")'),
+        encoding="utf-8",
+    )
     docker(
         "run", "-d", "--name", CONTAINER, "-p", "8123:8123",
         "-e", "TZ=Australia/Perth",
         "-v", f"{config_dir}:/config",
         "-v", f"{COMPONENT}:/config/custom_components/{DOMAIN}:ro",
+        "-v", f"{patched}:/config/custom_components/{DOMAIN}/firmware.py:ro",
         "-v", f"{HERE}:/fake:ro",
         image,
     )
@@ -253,7 +264,7 @@ async def run(args: argparse.Namespace) -> int:
             for e in ents:
                 per_domain[e["entity_id"].split(".")[0]] = per_domain.get(e["entity_id"].split(".")[0], 0) + 1
             check("entity counts", per_domain == {
-                "valve": 12, "switch": 6, "number": 8, "button": 5, "sensor": 14, "binary_sensor": 13,
+                "valve": 12, "switch": 6, "number": 8, "button": 5, "sensor": 14, "binary_sensor": 13, "update": 1,
             }, json.dumps(per_domain, sort_keys=True))
             disabled = sorted(e["entity_id"] for e in ents if e.get("disabled_by"))
             check("disabled-by-default entities", len(disabled) == 2, ", ".join(disabled))
@@ -347,6 +358,34 @@ async def run(args: argparse.Namespace) -> int:
                 e.get("data", {}).get("message") == "All outputs stopped" for e in ws.events),
                 f"{len(ws.events)} event(s)")
             check("program sensor back to idle", await wait_state(eid("program"), "idle", timeout=40))
+
+            # ------------------------------------------------------------ firmware
+            print("Firmware update (about 45 s)", flush=True)
+            fw = eid("firmware")
+            check("newer firmware announced", await wait_state(fw, "on"))
+            attrs = (await state(fw))["attributes"]
+            check("versions and release notes shown",
+                  (attrs.get("installed_version"), attrs.get("latest_version"), attrs.get("release_summary"))
+                  == ("1.0.0", "1.1.0", "Test release"), str(attrs.get("release_url")))
+            await svc("valve", "open_valve", {"entity_id": z1})
+            await wait_state(z1, "open")
+            code, _ = await svc("update", "install", {"entity_id": fw})
+            check("install refused while watering", code >= 400 and (await state(z1))["state"] == "open", str(code))
+            await svc("valve", "close_valve", {"entity_id": z1})
+            await wait_state(z1, "closed")
+            install = asyncio.create_task(svc("update", "install", {"entity_id": fw}))
+            await asyncio.sleep(10)
+            mid = await state(fw)
+            check("progress shown, entity stays available",
+                  mid["state"] == "on" and mid["attributes"].get("in_progress") is True, mid["state"])
+            code, body = await install
+            # The simulator rolls back if anything contacts it too soon after the restart.
+            check("install completes on the new version", code == 200, f"{code} {str(body)[:160]}")
+            check("up to date afterwards", await wait_state(fw, "off"))
+            sw = [d["sw_version"] for d in await ws.call({"type": "config/device_registry/list"})
+                  if d["id"] == device_id]
+            check("device page shows the new version", sw == ["1.1.0"], str(sw))
+            check("live connection back after the restart", await wait_state(eid("connected"), "on", timeout=15))
 
             # ---------------------------------------------------- diagnostics/reload
             print("Diagnostics and reload", flush=True)

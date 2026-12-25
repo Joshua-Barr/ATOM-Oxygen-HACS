@@ -17,6 +17,10 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .coordinator import AtomCoordinator
 from .entity import AtomConfigEntry, AtomEntity
 
+# The client already sends one request at a time. A second queue here would only make
+# "Stop all" wait for whatever another button is still doing.
+PARALLEL_UPDATES = 0
+
 
 @dataclass(frozen=True, kw_only=True)
 class AtomButtonDescription(ButtonEntityDescription):

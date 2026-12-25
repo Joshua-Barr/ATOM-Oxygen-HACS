@@ -5,7 +5,8 @@
       "user": {
         "title": "Connect to an ATOM controller",
         "description": "Enter the controller's IP address or hostname (e.g. `atom-1a2b3c.local`). It is shown on the controller's Network screen.",
-        "data": { "host": "Host", "port": "Port" }
+        "data": { "host": "Host", "port": "Port" },
+        "data_description": { "host": "The controller's IP address or hostname, as shown on its Network screen.", "port": "The controller uses port 80. Only change this if something in between forwards another port to it." }
       },
       "zeroconf_confirm": {
         "title": "ATOM controller found",
@@ -14,16 +15,19 @@
       "auth": {
         "title": "Sign in to {name}",
         "description": "Enter the device password you set during setup.\n\nNo password yet? Open the setup window on the controller (Settings → Reprovision) and enter the 6-digit pairing PIN shown on its screen instead.",
-        "data": { "password": "Device password", "pin": "Pairing PIN" }
+        "data": { "password": "Device password", "pin": "Pairing PIN" },
+        "data_description": { "password": "The password you set in the controller's setup wizard. Leave empty to use a PIN.", "pin": "The 6-digit PIN on the controller's screen while its setup window is open. Not needed with a password." }
       },
       "reauth_confirm": {
         "title": "Sign in again",
         "description": "The controller at {host} rejected the stored token (password reset or factory reset). Enter the device password or a fresh pairing PIN.",
-        "data": { "password": "Device password", "pin": "Pairing PIN" }
+        "data": { "password": "Device password", "pin": "Pairing PIN" },
+        "data_description": { "password": "The password you set in the controller's setup wizard. Leave empty to use a PIN.", "pin": "The 6-digit PIN on the controller's screen while its setup window is open. Not needed with a password." }
       },
       "reconfigure": {
         "title": "Change controller address",
-        "data": { "host": "Host", "port": "Port" }
+        "data": { "host": "Host", "port": "Port" },
+        "data_description": { "host": "The controller's IP address or hostname, as shown on its Network screen.", "port": "The controller uses port 80. Only change this if something in between forwards another port to it." }
       }
     },
     "error": {
@@ -46,6 +50,10 @@
     }
   },
   "entity": {
+    "valve": {
+      "zone": { "name": "Zone {zone}" },
+      "remote_zone": { "name": "Remote zone {zone}" }
+    },
     "binary_sensor": {
       "connected": { "name": "Live connection" },
       "master_valve": { "name": "Master valve" },
@@ -95,17 +103,27 @@
     },
     "switch": {
       "external_control": { "name": "External control" },
-      "schedule_group": { "name": "Schedule group" },
+      "schedule_group": { "name": "Schedule group {group}" },
       "accessory_channel": { "name": "Output {channel}" }
     }
   },
   "exceptions": {
+    "cannot_connect": { "message": "Could not reach the controller at {host}: {error}" },
+    "invalid_auth": { "message": "The controller at {host} no longer accepts the stored token. Open Settings → Devices & services and sign in again." },
+    "request_failed": { "message": "The controller at {host} refused the request: {error}" },
     "unknown_device": { "message": "That device is not a loaded ATOM controller." },
     "bad_duration": { "message": "Duration must be between 1 second and {max} minutes." },
     "zone_not_running": { "message": "The zone isn't running, so there is nothing to extend." },
     "zone_program_controlled": { "message": "This zone is running as part of a program; stop the program or wait for it to finish." },
     "remote_no_volume": { "message": "Volume runs aren't supported on remote zones." },
-    "remote_no_extend": { "message": "Extending isn't supported on remote zones." }
+    "remote_no_extend": { "message": "Extending isn't supported on remote zones." },
+    "firmware_watering": { "message": "The controller is watering. Installing firmware restarts it, so wait until it finishes or stop it first." },
+    "firmware_no_image": { "message": "This version can't be installed from Home Assistant. Install it from the controller's own web page." },
+    "firmware_download_failed": { "message": "The firmware couldn't be downloaded, so nothing was changed: {error}" },
+    "firmware_upload_failed": { "message": "The connection to the controller dropped during the upload. It is still running its current firmware. Wait a minute, then try again." },
+    "firmware_rejected": { "message": "The controller refused the firmware and is still running its current version: {error}" },
+    "firmware_not_applied": { "message": "The controller restarted but is running version {version}, so the update didn't take. Your settings and schedules are kept." },
+    "firmware_no_reply": { "message": "The firmware was sent, but the controller hasn't come back online after 3 minutes. Check its screen and its Wi-Fi connection." }
   },
   "services": {
     "run_zone": {

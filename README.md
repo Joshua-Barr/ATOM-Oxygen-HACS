@@ -39,6 +39,7 @@ Home Assistant swaps either one for the controller's API token and stores only t
 | **Sensor** | One for each configured input (flow, soil moisture, rain, pressure, temperature, humidity, voltage, pulse). *Active zone*, *Program* (idle/running/soaking), *Rain delay until*, *Last skipped run*, *Sensor hold*. Diagnostics: valve rail current and voltage, last boot, last event, free memory. |
 | **Binary sensor** | Master valve, rain delay, zone fault, latched sensor hold, overcurrent, valve wiring fault, clock not set, live connection. One alarm sensor per input. Dry-contact inputs (rain or float switch) appear as on/off contacts. |
 | **Number** | *Manual run duration* is stored in HA, not on the device. *Rain delay* in hours (0 cancels, max 168). DC accessory duty % appears only on hardware that has DC accessories. |
+| **Update** | *Firmware*: shows when a newer version is released for your controller, and installs it when you ask. See [Firmware updates](#firmware-updates). |
 | **Button** | Stop all (stops the running program, then every output), clear faults, acknowledge alarms, refresh weather, reboot. |
 
 ### Services
@@ -62,6 +63,35 @@ action:
       message: "{{ trigger.event.data.message }}"
 ```
 
+## Firmware updates
+
+Needs version 0.2.0 or later of this integration.
+
+When newer firmware is released, the *Firmware* entity shows it in Home Assistant's update list with a link to the release notes. Select **Install** and Home Assistant downloads the file, checks it and sends it to the controller. The controller then checks ATOM's signature, installs it and restarts, which takes a minute or two. Zones, schedules and settings are kept. If the new version fails to start, the controller goes back to the old one.
+
+- **Nothing installs by itself.** It only happens when you select Install, or when an automation of your own does it.
+- **It won't interrupt watering.** The install is refused while a zone or program is running, because the controller has to restart.
+- **Some versions may only be announced.** They have no Install button. Install those from the controller's own web page, which always works too.
+
+Once a day, Home Assistant downloads [a small public file](firmware.json) from GitHub to see whether there is a newer version. It sends nothing about you or your controller. To stop it, disable the *Firmware* entity. Everything else works without internet access.
+
+```yaml
+# Example: install new firmware by itself at 2 pm
+trigger:
+  - platform: time
+    at: "14:00:00"
+condition:
+  - condition: state
+    entity_id: update.atom_firmware  # use your own entity
+    state: "on"
+action:
+  - service: update.install
+    target:
+      entity_id: update.atom_firmware
+```
+
+If the controller is watering at that time, the install is refused and the automation tries again the next day.
+
 ## Notes
 
 - **Don't also turn on the controller's MQTT Home Assistant discovery** for the same unit. You'd get two copies of every entity. Choose one.
@@ -75,6 +105,13 @@ The API client (`api.py`) has no HA imports and is tested against a fake control
 
 ```sh
 python -m unittest discover -s tests -v
+```
+
+The tests in `tests/ha` run every part of the integration in Home Assistant's own test harness, against the same fake controller. They need Linux, macOS, WSL or a container:
+
+```bash
+pip install -r tests/ha/requirements.txt
+python -m pytest tests/ha -n auto
 ```
 
 To check the whole integration inside a real Home Assistant, run the end-to-end smoke test (needs Docker). It starts the official HA image with the integration mounted and runs the fake controller in demo mode inside the same container. It then goes through onboarding and the config flow, drives entities and services through HA's own API, and scans the HA log for errors:

@@ -18,6 +18,10 @@ from .const import DEFAULT_RUN_MIN, MAX_RUN_SEC, WS_SET_DC_PWM
 from .coordinator import AtomCoordinator
 from .entity import AtomConfigEntry, AtomEntity
 
+# The client already sends one request at a time. A second queue here would only make
+# a pump's duty wait for the refresh that follows a rain delay change.
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: AtomConfigEntry, async_add_entities: AddEntitiesCallback

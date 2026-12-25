@@ -55,7 +55,7 @@ SENSOR_TYPE_PULSE: Final = 7
 SENSOR_TYPE_DRY_CONTACT: Final = 8
 SENSOR_TYPE_NONE: Final = 0xFF
 
-# WebSocket actions (handle_ws_command)
+# WebSocket actions
 WS_AUTH: Final = "auth"
 WS_RUN_ZONE: Final = "run_zone"
 WS_EXTEND_ZONE: Final = "extend_zone"

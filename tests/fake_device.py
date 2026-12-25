@@ -1,7 +1,7 @@
 """Fake ATOM controller: a small simulator of the firmware's local API.
 
-Payload shapes follow the controller firmware (its handler names are in the
-comments). It covers what the integration uses, not the whole API.
+Payload shapes follow the controller firmware. It covers what the integration uses, not
+the whole API.
 Deliberately faithful quirks:
   * /ws sends auth_required on connect, rejects commands until authed, and answers
     every valid auth frame with auth_ok + full_state (even when already authed).
@@ -9,6 +9,9 @@ Deliberately faithful quirks:
     set_group_enabled is not broadcast either.
   * Unknown WS actions (e.g. "ping") are silently ignored.
   * Login is rate-limited to one attempt per 2 s.
+  * POST /ota needs a Content-Length, refuses bad images with plain-text errors, and
+    restarts the device. While the new firmware is on trial after the restart, any request
+    makes the device fall back to the old version (the worst case seen on real hardware).
 
 Unit tests use the default (minimal) device. For a hands-on run with Home Assistant:
 
@@ -19,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import math
 import random
@@ -36,10 +40,18 @@ NUM_ZONES = 12
 NUM_SENSORS = 4
 REMOTE_ZONES = 36
 
+NEW_FIRMWARE = "1.1.0"
+
 DEMO_ZONE_NAMES = [
     "Front lawn", "Back lawn", "Veggie beds", "Drip line", "Side path", "Orchard",
     "Pots", "Native strip", "Verge", "Courtyard", "Greenhouse", "Pump relay",
 ]
+
+
+def firmware_image(version: str = NEW_FIRMWARE, *, signed: bool = True, size: int = 200_000) -> bytes:
+    """A stand-in for a signed image: right first byte, then what the fake device reads."""
+    head = json.dumps({"version": version, "signed": signed}).encode()
+    return (b"\xe9" + head + b"\n").ljust(size, b"\0")
 
 
 class FakeDevice:
@@ -81,9 +93,20 @@ class FakeDevice:
         self.max_inflight = 0
         self.connection_headers: list[str | None] = []
         self._ticker: asyncio.Task | None = None
+        # Firmware install (see the module docstring)
+        self.firmware = "1.0.0"
+        self.rolled_back = False
+        self.offline_sec, self.trial_sec = 4.0, 12.0
+        self.drop_ota_answer = False
+        self._previous: str | None = None
+        self._online_at = self._trial_until = 0.0
 
-        self.app = web.Application()
+        self.app = web.Application(middlewares=[self._boot_gate], client_max_size=4 * 1024**2)
         r = self.app.router
+        r.add_post("/ota", self.ota)
+        # Stand-ins for the files ATOM publishes, for the smoke test.
+        r.add_get("/firmware.json", self.published_feed)
+        r.add_get("/firmware.bin", self.published_image)
         r.add_get("/api/version", self.version)
         r.add_post("/api/auth/login", self.login)
         r.add_post("/api/pair", self.pair)
@@ -110,6 +133,56 @@ class FakeDevice:
         r.add_get("/ws", self.ws)
         self.app.on_startup.append(self._on_startup)
         self.app.on_cleanup.append(self._on_cleanup)
+
+    # ------------------------------------------------------------- firmware
+
+    @web.middleware
+    async def _boot_gate(self, req: web.Request, handler):
+        now = time.monotonic()
+        if req.path.startswith("/firmware."):
+            return await handler(req)  # not served by the device
+        if now < self._online_at:
+            req.transport.close()
+            raise ConnectionResetError
+        if now < self._trial_until and self._previous:
+            self.firmware, self._previous, self.rolled_back = self._previous, None, True
+        return await handler(req)
+
+    async def ota(self, req: web.Request):
+        def refuse(text: str):
+            return web.Response(status=400, text=text)
+
+        if req.headers.get("X-API-Token") != TOKEN:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        if req.content_length is None:
+            return refuse("Invalid firmware size")
+        image = await req.read()
+        if image[0] != 0xE9:
+            return refuse("Not a firmware image (bad header).")
+        info = json.loads(image[1 : image.index(b"\n")])
+        if not info["signed"]:
+            return refuse("Firmware signature invalid")
+        self._previous, self.firmware = self.firmware, info["version"]
+        now = self._boot = time.monotonic()
+        self._online_at = now + self.offline_sec
+        self._trial_until = self._online_at + self.trial_sec
+        for i in range(NUM_ZONES):  # a restart drops every output
+            self.zones[i]["active"] = False
+        asyncio.ensure_future(self.drop_ws())
+        if self.drop_ota_answer:
+            req.transport.close()
+        return web.json_response({"status": "ok", "message": "Update complete. Rebooting..."})
+
+    async def published_feed(self, req: web.Request):
+        image = firmware_image(size=1_900_000)
+        base = f"http://{req.host}"
+        return web.Response(text=json.dumps({"schema": 1, "boards": {"oxygen": {
+            "version": NEW_FIRMWARE, "url": f"{base}/notes", "summary": "Test release",
+            "image": {"url": f"{base}/firmware.bin", "sha256": hashlib.sha256(image).hexdigest()},
+        }}}))
+
+    async def published_image(self, _req):
+        return web.Response(body=firmware_image(size=1_900_000))
 
     # ------------------------------------------------------------- plumbing
 
@@ -182,7 +255,7 @@ class FakeDevice:
         else:
             self._deadline.pop(ch, None)
             self._started.pop(ch, None)
-        # web_server_broadcast_zone_state — transition broadcasts send zone_name ""
+        # transition broadcasts send zone_name ""
         await self.broadcast(
             {"type": "zone_state", "channel": ch, "active": on,
              "run_time_sec": 0, "remaining_sec": self._remaining(ch),
@@ -250,7 +323,7 @@ class FakeDevice:
             now = time.monotonic()
             for ch, dl in list(self._deadline.items()):
                 if dl and now >= dl and self.zones[ch]["active"]:
-                    await self._set_zone(ch, False)  # web_server_sync_zone_states
+                    await self._set_zone(ch, False)
             for i, stop in list(self.remote_active.items()):
                 if stop and now >= stop:
                     del self.remote_active[i]  # NO broadcast (firmware gap)
@@ -271,7 +344,7 @@ class FakeDevice:
 
     async def version(self, _req):
         return web.json_response({
-            "api_version": "1.0.0", "api_major": 1, "firmware_version": "1.0.0",
+            "api_version": "1.0.0", "api_major": 1, "firmware_version": self.firmware,
             "product_name": "ATOM Oxygen MK.1", "model": "Oxygen MK.1",
             "device_id": DEVICE_ID, "base_path": "/api",
         })
@@ -292,19 +365,19 @@ class FakeDevice:
             return web.json_response({"error": "Invalid or expired PIN"}, status=403)
         return web.json_response({"token": TOKEN})
 
-    def system(self, _b) -> dict:  # api_system_handler
+    def system(self, _b) -> dict:
         return {
-            "api_version": "1.0.0", "firmware_version": "1.0.0",
-            "product_name": "ATOM Oxygen MK.1", "device_id": DEVICE_ID,
+            "api_version": "1.0.0", "firmware_version": self.firmware,
+            "product_name": "ATOM Oxygen MK.1", "board": "oxygen", "device_id": DEVICE_ID,
             "device_name": "ATOM Front Garden" if self.demo else "ATOM",
             "mdns_host": f"atom-{DEVICE_ID}.local", "idf_version": "v5.3",
             "free_heap": random.randint(7_800_000, 7_900_000),
             "uptime_ms": int((time.monotonic() - self._boot) * 1000),
             "ota_partition": "ota_0", "ota_pending_verify": False,
-            "ota_last_boot_rollback": False, "io_mode": self.io_mode,
+            "ota_last_boot_rollback": self.rolled_back, "io_mode": self.io_mode,
         }
 
-    def outputs(self, _b) -> dict:  # api_outputs_handler
+    def outputs(self, _b) -> dict:
         return {
             "zones": [
                 {"channel": i, "active": z["active"], "run_time_sec": self._run_time(i)}
@@ -316,7 +389,7 @@ class FakeDevice:
             **{k: v for k, v in self._flags().items() if k != "sensor_guard"},
         }
 
-    def sensors(self, _b) -> dict:  # api_sensors_handler
+    def sensors(self, _b) -> dict:
         vals = self._sensor_values()
         return {"sensors": [
             {"channel": i, "type": self.sensor_types[i], "raw": 0, "voltage": 0.0,
@@ -326,7 +399,7 @@ class FakeDevice:
             for i in range(NUM_SENSORS)
         ]}
 
-    def config(self, _b) -> dict:  # backup_build_config_json (subset)
+    def config(self, _b) -> dict:  # subset
         return {
             "device_name": "ATOM Front Garden" if self.demo else "ATOM",
             "wifi_password": "", "timezone_offset_min": 480,

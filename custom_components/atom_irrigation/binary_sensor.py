@@ -19,6 +19,9 @@ from .const import SENSOR_TYPE_DRY_CONTACT, SENSOR_TYPE_NONE
 from .coordinator import AtomCoordinator, AtomData
 from .entity import AtomConfigEntry, AtomEntity
 
+# Read-only, and the coordinator fetches everything: nothing to limit.
+PARALLEL_UPDATES = 0
+
 
 @dataclass(frozen=True, kw_only=True)
 class AtomBinaryDescription(BinarySensorEntityDescription):

@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, MANUFACTURER
-from .coordinator import AtomCoordinator
+from .coordinator import AtomConfigEntry, AtomCoordinator
 
-AtomConfigEntry = ConfigEntry[AtomCoordinator]
+__all__ = ["AtomConfigEntry", "AtomEntity"]
 
 
 class AtomEntity(CoordinatorEntity[AtomCoordinator]):

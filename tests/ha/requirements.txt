@@ -1,0 +1,5 @@
+# Home Assistant 2026.10.4: the newest release this test package has been published for.
+# For the oldest supported one use ==0.13.201, 2025.1.0 below, and Python 3.12 or 3.13.
+-c https://raw.githubusercontent.com/home-assistant/core/2026.10.4/homeassistant/package_constraints.txt
+pytest-homeassistant-custom-component==0.13.375
+zeroconf

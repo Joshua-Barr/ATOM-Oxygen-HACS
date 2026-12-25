@@ -17,6 +17,11 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 if TYPE_CHECKING:
     # Annotation only. The module moved between releases: 2025.1 has no
@@ -28,6 +33,7 @@ from .api import (
     AtomAuthError,
     AtomClient,
     AtomConnectionError,
+    AtomError,
     AtomRateLimitError,
 )
 from .const import CONF_PIN, CONF_TOKEN, DEFAULT_PORT, DOMAIN, SUPPORTED_API_MAJOR
@@ -36,7 +42,11 @@ _LOGGER = logging.getLogger(__name__)
 
 AUTH_SCHEMA = vol.Schema(
     {
-        vol.Optional(CONF_PASSWORD): str,
+        vol.Optional(CONF_PASSWORD): TextSelector(
+            TextSelectorConfig(
+                type=TextSelectorType.PASSWORD, autocomplete="current-password"
+            )
+        ),
         vol.Optional(CONF_PIN): str,
     }
 )
@@ -58,15 +68,20 @@ class AtomConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _probe(self) -> str | None:
         """Identify the device via the public /api/version. Returns an error key."""
+        if not self._host:
+            return "cannot_connect"
         try:
             info = await self._client().get_version()
         except AtomConnectionError:
             return "cannot_connect"
-        except (AtomApiError, AtomAuthError):
+        except AtomError:
             return "not_atom"
+        except Exception:
+            _LOGGER.exception("Unexpected error while identifying the controller")
+            return "unknown"
         if not isinstance(info, dict) or not info.get("device_id"):
             return "not_atom"
-        if int(info.get("api_major", 0)) != SUPPORTED_API_MAJOR:
+        if info.get("api_major") != SUPPORTED_API_MAJOR:
             return "unsupported_api"
         self._version = info
         return None
@@ -85,7 +100,10 @@ class AtomConfigFlow(ConfigFlow, domain=DOMAIN):
             if err := await self._probe():
                 errors["base"] = err
             else:
-                await self.async_set_unique_id(self._version["device_id"])
+                # The same controller usually has a discovery card open as well.
+                await self.async_set_unique_id(
+                    self._version["device_id"], raise_on_progress=False
+                )
                 self._abort_if_unique_id_configured(
                     updates={CONF_HOST: self._host, CONF_PORT: self._port}
                 )
@@ -131,7 +149,8 @@ class AtomConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _authenticate(self, user_input: dict[str, Any]) -> tuple[str | None, str | None]:
         """Returns (token, error_key)."""
-        password = (user_input.get(CONF_PASSWORD) or "").strip()
+        # As typed: the controller accepts a password that starts or ends with a space.
+        password = user_input.get(CONF_PASSWORD) or ""
         pin = (user_input.get(CONF_PIN) or "").strip()
         if not password and not pin:
             return None, "need_credentials"
@@ -148,6 +167,9 @@ class AtomConfigFlow(ConfigFlow, domain=DOMAIN):
             # 400 "No password set — sign in with the Device PIN instead"
             _LOGGER.debug("ATOM auth error: %s", err)
             return None, "no_password_set" if password else "unknown"
+        except Exception:
+            _LOGGER.exception("Unexpected error while signing in")
+            return None, "unknown"
         return token, None
 
     async def async_step_auth(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -180,7 +202,15 @@ class AtomConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            token, err = await self._authenticate(user_input)
+            token = None
+            if not (err := await self._probe()):
+                # Another controller may have this address now. Signing in there would
+                # swap the device behind every entity.
+                await self.async_set_unique_id(
+                    self._version["device_id"], raise_on_progress=False
+                )
+                self._abort_if_unique_id_mismatch(reason="wrong_device")
+                token, err = await self._authenticate(user_input)
             if err:
                 errors["base"] = err
             else:
@@ -207,7 +237,10 @@ class AtomConfigFlow(ConfigFlow, domain=DOMAIN):
             if err := await self._probe():
                 errors["base"] = err
             else:
-                await self.async_set_unique_id(self._version["device_id"])
+                # A sign-in request for the old address may still be open.
+                await self.async_set_unique_id(
+                    self._version["device_id"], raise_on_progress=False
+                )
                 self._abort_if_unique_id_mismatch(reason="wrong_device")
                 return self.async_update_reload_and_abort(
                     entry, data_updates={CONF_HOST: self._host, CONF_PORT: self._port}

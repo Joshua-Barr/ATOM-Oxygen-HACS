@@ -155,5 +155,80 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ws.connected)
 
 
+
+class FirmwareInstallTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.dev = fake_device.FakeDevice()
+        self.dev.offline_sec = self.dev.trial_sec = 0.2
+        self.runner, self.port = await fake_device.start(self.dev)
+        self.session = aiohttp.ClientSession()
+        self.client = api.AtomClient(self.session, "127.0.0.1", self.port, fake_device.TOKEN)
+
+    async def asyncTearDown(self):
+        await self.session.close()
+        await self.runner.cleanup()
+
+    async def test_install_then_restart(self):
+        progress = []
+        await self.client.install_firmware(fake_device.firmware_image(), progress.append)
+        self.assertEqual(progress, sorted(progress))
+        self.assertEqual(progress[-1], 100)
+        self.assertTrue(self.client.paused)  # the device must be left alone while it restarts
+        with self.assertRaises(api.AtomConnectionError):
+            await self.client.get_system()
+        await asyncio.sleep(0.5)
+        self.client.paused = False
+        system = await self.client.get_system()
+        self.assertEqual(system["firmware_version"], fake_device.NEW_FIRMWARE)
+        self.assertFalse(system["ota_last_boot_rollback"])
+
+    async def test_request_during_the_trial_rolls_back(self):
+        """The simulator really does punish what ``paused`` prevents."""
+        await self.client.install_firmware(fake_device.firmware_image())
+        self.client.paused = False
+        await asyncio.sleep(0.25)
+        self.assertEqual((await self.client.get_system())["firmware_version"], "1.0.0")
+
+    async def test_queued_requests_are_refused(self):
+        install = asyncio.create_task(self.client.install_firmware(fake_device.firmware_image()))
+        await asyncio.sleep(0)
+        with self.assertRaises(api.AtomConnectionError):
+            await self.client.set_rain_delay(24)
+        await install
+        self.assertEqual(self.dev.rain_until, 0.0)
+
+    async def test_refused_images(self):
+        for image, text in (
+            (fake_device.firmware_image(signed=False), "signature"),
+            (b"not firmware" * 1000, "Not a firmware image"),
+        ):
+            with self.subTest(text), self.assertRaisesRegex(api.AtomApiError, text):
+                await self.client.install_firmware(image)
+            self.assertFalse(self.client.paused)
+        self.assertEqual((await self.client.get_system())["firmware_version"], "1.0.0")
+
+    async def test_bad_token(self):
+        self.client.token = "b" * 64
+        with self.assertRaises(api.AtomAuthError):
+            await self.client.install_firmware(fake_device.firmware_image())
+        self.assertFalse(self.client.paused)
+
+    async def test_answer_lost_to_the_restart_counts_as_sent(self):
+        self.dev.drop_ota_answer = True
+        await self.client.install_firmware(fake_device.firmware_image())
+        self.assertTrue(self.client.paused)
+
+    async def test_connection_lost_during_upload(self):
+        async def cut(reader, writer):
+            await reader.read(1000)
+            writer.transport.abort()
+
+        server = await asyncio.start_server(cut, "127.0.0.1", 0)
+        self.client.port = server.sockets[0].getsockname()[1]
+        with self.assertRaises(api.AtomConnectionError):
+            await self.client.install_firmware(fake_device.firmware_image(size=3_000_000))
+        self.assertFalse(self.client.paused)
+        server.close()
+
 if __name__ == "__main__":
     unittest.main()

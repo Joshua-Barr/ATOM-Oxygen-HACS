@@ -18,6 +18,10 @@ from .const import (
 from .coordinator import AtomCoordinator
 from .entity import AtomConfigEntry, AtomEntity
 
+# The client already sends one command at a time. A second queue here would only make
+# a pump switch wait for the refresh that follows an external control change.
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: AtomConfigEntry, async_add_entities: AddEntitiesCallback
@@ -81,13 +85,14 @@ class AtomGroupSwitch(AtomEntity, SwitchEntity):
     def __init__(self, coordinator: AtomCoordinator, group: int) -> None:
         super().__init__(coordinator, f"group_{group + 1}")
         self._g = group
+        self._attr_translation_placeholders = {"group": str(group + 1)}
 
     @property
     def name(self) -> str | None:
         labels = self.data.group_labels
         if self._g < len(labels) and labels[self._g]:
             return f"Schedules: {labels[self._g]}"
-        return f"Schedule group {self._g + 1}"
+        return super().name  # no label → translated "Schedule group {group}"
 
     @property
     def available(self) -> bool:

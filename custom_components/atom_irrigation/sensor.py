@@ -43,6 +43,9 @@ from .const import (
 from .coordinator import AtomCoordinator, AtomData
 from .entity import AtomConfigEntry, AtomEntity
 
+# Read-only, and the coordinator fetches everything: nothing to limit.
+PARALLEL_UPDATES = 0
+
 # sensor type → (translation key, device class, HA unit, precision).
 # The analog rain type is a live 0–50 mm reading off the pin voltage, so it
 # stays MEASUREMENT like the rest; accumulated rain needs a pulse (tipping-bucket) input.

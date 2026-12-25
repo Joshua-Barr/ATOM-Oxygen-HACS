@@ -12,6 +12,7 @@ Update model
   faults, sequencer, io_mode/system — and zones/sensors too while the socket is down.
 * Changes the entity set depends on (sensor types, accessory mask, remote zones)
   trigger a config-entry reload so platforms rebuild cleanly.
+* While firmware is installed both feeds stop and the last known state stays up.
 """
 
 from __future__ import annotations
@@ -19,13 +20,18 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -47,6 +53,14 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# After a firmware upload the device restarts and must be left alone until it has confirmed
+# the new version (~4 s to boot plus 12 s on trial). Then give Wi-Fi time to come back.
+INSTALL_QUIET_SEC = 30
+INSTALL_RETURN_SEC = 180
+INSTALL_POLL_SEC = 5
+
+type AtomConfigEntry = ConfigEntry[AtomCoordinator]
 
 
 @dataclass
@@ -138,9 +152,11 @@ def _num(v: Any) -> float | None:
 class AtomCoordinator(DataUpdateCoordinator[AtomData]):
     """Owns the client, the socket and the shared state for one config entry."""
 
-    config_entry: ConfigEntry
+    config_entry: AtomConfigEntry
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: AtomClient) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: AtomConfigEntry, client: AtomClient
+    ) -> None:
         super().__init__(
             hass,
             _LOGGER,
@@ -158,6 +174,8 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
         # Owned by the "Manual run duration" number entity, which restores it.
         self.default_run_sec: int = DEFAULT_RUN_MIN * 60
         self._last_snapshot = 0.0  # monotonic time of the last full_state
+        self._installing = False
+        self._closed = False
 
     # ------------------------------------------------------------- lifecycle
 
@@ -171,9 +189,9 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
                 self.client.get_config(),
             )
         except AtomAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
+            raise self._translated(ConfigEntryAuthFailed, err) from err
         except AtomError as err:
-            raise UpdateFailed(str(err)) from err
+            raise self._translated(UpdateFailed, err) from err
 
         s = self._state
         s.system = system
@@ -193,6 +211,8 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
 
     async def _async_update_data(self) -> AtomData:
         s = self._state
+        if self._installing:
+            return s
         try:
             calls = [
                 self.client.get_system(),
@@ -204,9 +224,11 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
                 calls += [self.client.get_outputs(), self.client.get_sensors()]
             results = await asyncio.gather(*calls)
         except AtomAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
+            raise self._translated(ConfigEntryAuthFailed, err) from err
         except AtomError as err:
-            raise UpdateFailed(str(err)) from err
+            if self._installing:  # this poll was queued when the install began
+                return s
+            raise self._translated(UpdateFailed, err) from err
 
         s.system, rain, faults, seq = results[:4]
         s.rain_delay_remaining_sec = int(rain.get("remaining_sec") or 0)
@@ -221,6 +243,10 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
                 await self.client.request_snapshot()
             except AtomConnectionError as err:
                 _LOGGER.debug("snapshot request failed: %s", err)
+        # Pushed zone updates don't say which zone the program owns, so take it from here.
+        owned = seq.get("current_zone") if seq.get("running") else None
+        for zone in s.zones.values():
+            zone.seq = zone.channel == owned
         return s
 
     def _snapshot_due(self) -> bool:
@@ -247,29 +273,44 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
             self.hass, self._ws.run(), f"{DOMAIN}_ws_{self.client.host}"
         )
 
-    async def async_shutdown(self) -> None:
+    async def _stop_websocket(self) -> None:
         if self._ws is not None:
             await self._ws.stop()
         if self._ws_task is not None:
             self._ws_task.cancel()
+
+    async def async_shutdown(self) -> None:
+        self._closed = True
+        await self._stop_websocket()
         await super().async_shutdown()
 
     # ------------------------------------------------------------ commands
+
+    def _translated[E: HomeAssistantError](self, kind: type[E], err: AtomError) -> E:
+        """Build ``kind`` for a client error, with its message from strings.json."""
+        placeholders = {"host": self.client.host}
+        if isinstance(err, AtomAuthError):
+            key = "invalid_auth"
+        else:
+            key = "cannot_connect" if isinstance(err, AtomConnectionError) else "request_failed"
+            placeholders["error"] = str(err)
+        return kind(
+            translation_domain=DOMAIN,
+            translation_key=key,
+            translation_placeholders=placeholders,
+        )
 
     async def async_send(self, action: str, **fields: Any) -> None:
         """Send a WS command; surface a clear error if the socket is down."""
         try:
             await self.client.send_command(action, **fields)
         except AtomConnectionError as err:
-            raise HomeAssistantError(
-                f"ATOM controller at {self.client.host} is not connected: {err}"
-            ) from err
+            raise self._translated(HomeAssistantError, err) from err
 
     async def async_stop_all(self) -> None:
         """Stop the running program, then every output.
 
-        ``emergency_stop`` only kills outputs (output_stop_all_outputs), so stop the
-        sequencer first or it would just advance to its next step.
+        The outputs are stopped even if the program can't be.
         """
         if self._state.sequence.get("running"):
             try:
@@ -285,12 +326,86 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
             result = await coro
         except AtomAuthError as err:
             self.config_entry.async_start_reauth(self.hass)
-            raise HomeAssistantError(f"ATOM rejected the request: {err}") from err
+            raise self._translated(HomeAssistantError, err) from err
         except AtomError as err:
-            raise HomeAssistantError(str(err)) from err
+            raise self._translated(HomeAssistantError, err) from err
         if refresh:
             await self.async_request_refresh()
         return result
+
+    # ------------------------------------------------------------ firmware
+
+    def raise_if_watering(self) -> None:
+        """Refuse an install that would cut watering short.
+
+        The device doesn't check this itself: it restarts as soon as the image is in.
+        """
+        s = self._state
+        if (
+            any(z.active or z.soaking for z in s.zones.values())
+            or any(rz.active for rz in s.remote_zones.values())
+            or s.sequence.get("running")
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="firmware_watering"
+            )
+
+    async def async_install_firmware(
+        self, image: bytes, version: str, on_progress: Callable[[int], None]
+    ) -> None:
+        """Send an image to the device and see it through to running ``version``."""
+        self.raise_if_watering()
+        self._installing = True
+        try:
+            await self._stop_websocket()
+            try:
+                await self.client.install_firmware(image, on_progress)
+            except AtomAuthError as err:
+                self.config_entry.async_start_reauth(self.hass)
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="firmware_rejected",
+                    translation_placeholders={"error": str(err)},
+                ) from err
+            except AtomConnectionError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="firmware_upload_failed"
+                ) from err
+            except AtomError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="firmware_rejected",
+                    translation_placeholders={"error": str(err)},
+                ) from err
+
+            await asyncio.sleep(INSTALL_QUIET_SEC)
+            self.client.paused = False
+            self._state.system = await self._async_wait_for_device()
+        finally:
+            self.client.paused = False
+            self._installing = False
+            if not self._closed:
+                self.start_websocket()
+                self.async_update_listeners()
+
+        if (running := self._state.system.get("firmware_version")) != version:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="firmware_not_applied",
+                translation_placeholders={"version": str(running)},
+            )
+
+    async def _async_wait_for_device(self) -> dict[str, Any]:
+        end = time.monotonic() + INSTALL_RETURN_SEC
+        while True:
+            try:
+                return await self.client.get_system()
+            except AtomError as err:
+                if time.monotonic() >= end:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN, translation_key="firmware_no_reply"
+                    ) from err
+            await asyncio.sleep(INSTALL_POLL_SEC)
 
     async def async_set_rain_delay(self, hours: int) -> None:
         """Set the rain delay and show it straight away.
@@ -398,7 +513,7 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
             idx = rz.get("index")
             if not isinstance(idx, int):
                 continue
-            # Same filter as send_full_state: configured node and enabled bit 0 set.
+            # Same filter as the controller's full state: configured node and enabled bit 0 set.
             if rz.get("node_addr") and int(rz.get("enabled") or 0) & 0x01:
                 r = s.remote_zones.setdefault(idx, RemoteZoneState(index=idx))
                 r.name = rz.get("name") or r.name
@@ -457,10 +572,16 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
         zs = self._state.zones.setdefault(ch, ZoneState(channel=ch))
         zs.active = bool(z.get("active"))
         zs.run_time_sec = int(z.get("run_time_sec") or 0)
-        zs.remaining_sec = int(z.get("remaining_sec") or 0)
-        zs.ends_at = _ends_at(zs.remaining_sec) if zs.active else None
+        # The polled list has no countdown: a zone still running keeps its last one.
+        if "remaining_sec" in z or not zs.active:
+            zs.remaining_sec = int(z.get("remaining_sec") or 0)
+            zs.ends_at = _ends_at(zs.remaining_sec) if zs.active else None
         zs.soaking = bool(z.get("soaking"))
-        zs.seq = bool(z.get("seq"))
+        # Only the full state says whether a program owns the zone (see also the poll).
+        if "seq" in z:
+            zs.seq = bool(z["seq"])
+        elif not zs.active and not zs.soaking:
+            zs.seq = False
         name = z.get("zone_name")
         if isinstance(name, str) and name:  # most transition broadcasts send ""
             zs.name = name
@@ -473,8 +594,11 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
             return
         ss.value = _num(item.get("value"))
         ss.units = item.get("units") or ss.units
-        ss.alarm_high = bool(item.get("alarm_high"))
-        ss.alarm_low = bool(item.get("alarm_low"))
+        # Polled readings have no alarm flags; that doesn't mean the alarm is over.
+        if "alarm_high" in item:
+            ss.alarm_high = bool(item["alarm_high"])
+        if "alarm_low" in item:
+            ss.alarm_low = bool(item["alarm_low"])
         if "type" in item and isinstance(item["type"], int):
             ss.type = item["type"]
 

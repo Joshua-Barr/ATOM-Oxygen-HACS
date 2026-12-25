@@ -36,6 +36,9 @@ from .const import (
 from .coordinator import AtomCoordinator
 from .entity import AtomConfigEntry, AtomEntity
 
+# One short command per action, sent in the order they were asked for.
+PARALLEL_UPDATES = 1
+
 ATTR_DURATION = "duration"
 ATTR_VOLUME = "volume_litres"
 ATTR_MINUTES = "minutes"
@@ -99,17 +102,20 @@ class _ValveBase(AtomEntity, ValveEntity):
 class AtomZoneValve(_ValveBase):
     """One local irrigation zone (channel 0-11)."""
 
+    _attr_translation_key = "zone"
+
     def __init__(self, coordinator: AtomCoordinator, channel: int) -> None:
         super().__init__(coordinator, f"zone_{channel + 1}")
         self._ch = channel
+        self._attr_translation_placeholders = {"zone": str(channel + 1)}
 
     @property
     def _zone(self):
         return self.data.zones[self._ch]
 
     @property
-    def name(self) -> str:
-        return self._zone.name or f"Zone {self._ch + 1}"
+    def name(self) -> str | None:
+        return self._zone.name or super().name  # unnamed → translated "Zone {zone}"
 
     @property
     def is_closed(self) -> bool:
@@ -165,9 +171,12 @@ class AtomZoneValve(_ValveBase):
 class AtomRemoteZoneValve(_ValveBase):
     """A remote zone on a paired LoRa node."""
 
+    _attr_translation_key = "remote_zone"
+
     def __init__(self, coordinator: AtomCoordinator, index: int) -> None:
         super().__init__(coordinator, f"remote_zone_{index}")
         self._idx = index
+        self._attr_translation_placeholders = {"zone": str(index + 1)}
 
     @property
     def _zone(self):
@@ -178,9 +187,9 @@ class AtomRemoteZoneValve(_ValveBase):
         return super().available and self._zone is not None
 
     @property
-    def name(self) -> str:
+    def name(self) -> str | None:
         z = self._zone
-        return (z.name if z and z.name else None) or f"Remote zone {self._idx + 1}"
+        return (z.name if z else None) or super().name
 
     @property
     def is_closed(self) -> bool:
