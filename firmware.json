@@ -2,7 +2,7 @@
   "schema": 1,
   "boards": {
     "oxygen": {
-      "version": "1.0.0",
+      "version": "1.0.4",
       "url": "https://atomsystems.com.au/support.html#firmware",
       "summary": null
     }
